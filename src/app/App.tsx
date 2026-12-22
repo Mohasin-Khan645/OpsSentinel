@@ -115,7 +115,9 @@ export function App() {
   }, []);
   const activeTitle = location.pathname.startsWith('/incidents/')
     ? 'Incident detail'
-    : (titles[location.pathname] ?? 'Command Center');
+    : location.pathname === '/events' && service.mode === 'aws'
+      ? 'Event Records'
+      : (titles[location.pathname] ?? 'Command Center');
   const unread = data.notifications.filter((item) => !item.read).length;
   const menu = (
     <>
@@ -131,7 +133,9 @@ export function App() {
               onClick={() => setMobileNavOpen(false)}
             >
               <IconComponent size={17} strokeWidth={1.7} />
-              <span>{label}</span>
+              <span>
+                {label === 'Event Stream' && service.mode === 'aws' ? 'Event Records' : label}
+              </span>
             </NavLink>
           ))}
         </div>
@@ -367,10 +371,7 @@ class RouteErrorBoundary extends Component<{ children: ReactNode }, { failed: bo
           <div>
             <div className="eyebrow">PAGE ERROR</div>
             <h2>This workspace view could not be opened</h2>
-            <p>
-              Your locally saved demo records are unchanged. Reload the page or return to the
-              command center.
-            </p>
+            <p>Your records are unchanged. Reload the page or return to the command center.</p>
             <div className="route-error-actions">
               <Button variant="primary" size="sm" onClick={() => window.location.reload()}>
                 Reload view

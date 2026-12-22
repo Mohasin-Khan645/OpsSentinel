@@ -123,7 +123,11 @@ export function DashboardPage() {
       <PageHeading
         eyebrow="OPSENTINEL / OVERVIEW"
         title="Command Center"
-        subtitle="Operational overview and infrastructure health."
+        subtitle={
+          service.mode === 'demo'
+            ? 'Operational overview and infrastructure health.'
+            : 'Overview of incident and resource records from the configured API.'
+        }
         actions={
           <>
             <SelectField
@@ -182,9 +186,13 @@ export function DashboardPage() {
       )}
       <div className="metric-grid metric-grid-four">
         <MetricCard
-          label="Monitored resources"
+          label={service.mode === 'demo' ? 'Monitored resources' : 'Resource records'}
           value={data.resources.length}
-          note={`${healthy} healthy · ${degraded} degraded${unavailable ? ` · ${unavailable} unavailable` : ''}`}
+          note={
+            service.mode === 'demo'
+              ? `${healthy} healthy · ${degraded} degraded${unavailable ? ` · ${unavailable} unavailable` : ''}`
+              : `${healthy} marked healthy · ${degraded} marked degraded${unavailable ? ` · ${unavailable} marked unavailable` : ''}`
+          }
           tone="neutral"
         />
         <MetricCard
@@ -331,7 +339,14 @@ export function DashboardPage() {
             />
           )}
         </Panel>
-        <Panel title="Infrastructure health" description="Current resource distribution">
+        <Panel
+          title={service.mode === 'demo' ? 'Infrastructure health' : 'Resource health records'}
+          description={
+            service.mode === 'demo'
+              ? 'Current resource distribution'
+              : 'Health values in persisted records; live checks are not connected'
+          }
+        >
           {service.mode === 'aws' && data.resources.length === 0 ? (
             <EmptyState
               title="No resource records"
@@ -458,8 +473,12 @@ export function DashboardPage() {
           )}
         </Panel>
         <Panel
-          title="Service health"
-          description="Monitored service groups"
+          title={service.mode === 'demo' ? 'Service health' : 'Service health records'}
+          description={
+            service.mode === 'demo'
+              ? 'Monitored service groups'
+              : 'Recorded resource health and metrics; no live monitoring is connected'
+          }
           actions={<span className="table-label">{services.length} SERVICES</span>}
         >
           {services.length === 0 ? (
@@ -483,7 +502,9 @@ export function DashboardPage() {
                   <div className="service-health-name">
                     <strong>{item.name}</strong>
                     <span>
-                      {item.cpu}% CPU · {item.latency} ms p95
+                      {service.mode === 'demo'
+                        ? `${item.cpu}% CPU · ${item.latency} ms p95`
+                        : `${item.cpu}% recorded CPU · ${item.latency} ms recorded latency`}
                     </span>
                   </div>
                   <StatusBadge value={item.state} />
@@ -494,11 +515,16 @@ export function DashboardPage() {
         </Panel>
         <Panel
           title="Recent operational activity"
-          description="Latest observations and workflow events"
+          description={
+            service.mode === 'demo'
+              ? 'Latest observations and workflow events'
+              : 'Latest API event records and workflow decisions'
+          }
           className="activity-panel"
           actions={
             <Link className="text-button" to="/events">
-              Open stream <ArrowUpRight size={13} />
+              {service.mode === 'demo' ? 'Open stream' : 'View event records'}{' '}
+              <ArrowUpRight size={13} />
             </Link>
           }
         >
@@ -528,8 +554,9 @@ export function DashboardPage() {
       </div>
       <div className="dashboard-footnote">
         <span className="status-dot-inline" />
-        Data is deterministic and local to this browser. Actions in demo mode do not affect cloud
-        resources.
+        {service.mode === 'demo'
+          ? 'Demo data is stored in this browser. Actions do not affect AWS resources.'
+          : 'Data is retrieved from and persisted through the configured AWS-backed API; no infrastructure action is executed.'}
       </div>
     </div>
   );

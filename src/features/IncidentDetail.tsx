@@ -357,11 +357,14 @@ export function IncidentDetailPage() {
             </div>
             <div className="eyebrow recommendation-label">PROPOSED OPERATION</div>
             <h3 className="recommendation-title">
-              {remediation?.action ?? 'Review service telemetry'}
+              {remediation?.action ??
+                (service.mode === 'demo' ? 'Review service telemetry' : 'Review incident record')}
             </h3>
             <p className="recommendation-reason">
               {remediation?.reason ??
-                'No remediation request exists yet. Review telemetry and create a controlled proposal when appropriate.'}
+                (service.mode === 'demo'
+                  ? 'No remediation request exists yet. Review the sample signals and create a controlled proposal when appropriate.'
+                  : 'No remediation request exists yet. Use the incident record to prepare a proposal for review.')}
             </p>
             {remediation && (
               <div className="recommendation-meta">

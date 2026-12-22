@@ -452,7 +452,7 @@ export function RecoveryPage() {
         actions={
           <span className="workflow-lock">
             <FileClock size={15} />
-            Execution history
+            {service.mode === 'demo' ? 'Execution history' : 'Recovery records'}
           </span>
         }
       />
@@ -478,7 +478,7 @@ export function RecoveryPage() {
           note={service.mode === 'demo' ? 'Recorded local workflow runs' : 'API recovery records'}
         />
         <MetricCard
-          label="Successful simulations"
+          label={service.mode === 'demo' ? 'Successful simulations' : 'Successful records'}
           value={successes}
           note={
             service.mode === 'demo'
@@ -488,7 +488,7 @@ export function RecoveryPage() {
           tone="green"
         />
         <MetricCard
-          label="Failed simulations"
+          label={service.mode === 'demo' ? 'Failed simulations' : 'Failed records'}
           value={failures}
           note={
             service.mode === 'demo'
@@ -716,7 +716,7 @@ export function AuditPage() {
         <MetricCard
           label="Total events"
           value={data.audit.length}
-          note="Local operational records"
+          note={service.mode === 'demo' ? 'Local operational records' : 'API audit records'}
         />
         <MetricCard
           label="Approval decisions"
@@ -973,7 +973,11 @@ export function SettingsPage() {
               </label>
             </div>
             <div className="settings-save-row">
-              <span>Preferences are saved to this browser.</span>
+              <span>
+                {service.mode === 'demo'
+                  ? 'Preferences are saved in this browser.'
+                  : 'Preferences apply to this browser session only.'}
+              </span>
               <Button variant="primary" size="sm" onClick={() => void saveGeneral()}>
                 {saved ? <Check size={14} /> : null}
                 {saved ? 'Saved' : 'Save general settings'}
@@ -1000,7 +1004,7 @@ export function SettingsPage() {
                 description={
                   service.mode === 'demo'
                     ? 'Show critical incident alerts in the local notification panel.'
-                    : 'This setting is stored in the browser; API alert delivery is not configured.'
+                    : 'This setting applies to this browser session; API alert delivery is not configured.'
                 }
                 checked={setting.criticalAlerts}
                 onChange={(checked) => void update({ criticalAlerts: checked })}
@@ -1010,7 +1014,7 @@ export function SettingsPage() {
                 description={
                   service.mode === 'demo'
                     ? 'Show warning-level operational notifications.'
-                    : 'This setting is stored in the browser; API alert delivery is not configured.'
+                    : 'This setting applies to this browser session; API alert delivery is not configured.'
                 }
                 checked={setting.warningAlerts}
                 onChange={(checked) => void update({ warningAlerts: checked })}
@@ -1124,7 +1128,7 @@ export function SettingsPage() {
               <div>
                 <span>Storage</span>
                 <strong>
-                  {service.mode === 'demo' ? 'Local browser · v1' : 'API · browser preferences'}
+                  {service.mode === 'demo' ? 'Local browser · v1' : 'API · session preferences'}
                 </strong>
               </div>
             </div>

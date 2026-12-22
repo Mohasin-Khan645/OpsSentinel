@@ -147,7 +147,11 @@ export function InfrastructurePage() {
       <PageHeading
         eyebrow="OBSERVABILITY / INVENTORY"
         title="Infrastructure"
-        subtitle="Monitor services, resource health, and operational performance."
+        subtitle={
+          service.mode === 'demo'
+            ? 'Review sample service health and operational metrics.'
+            : 'Review persisted resource records; live monitoring is not connected.'
+        }
         actions={
           <Button
             size="sm"
@@ -188,17 +192,25 @@ export function InfrastructurePage() {
         <div className="metric-card metric-green">
           <div className="metric-top">Healthy</div>
           <strong>{data.resources.filter((item) => item.health === 'Healthy').length}</strong>
-          <div className="metric-note">Operating in expected range</div>
+          <div className="metric-note">
+            {service.mode === 'demo' ? 'Operating in expected range' : 'Records marked healthy'}
+          </div>
         </div>
         <div className="metric-card metric-amber">
           <div className="metric-top">Degraded</div>
           <strong>{data.resources.filter((item) => item.health === 'Degraded').length}</strong>
-          <div className="metric-note">Performance needs attention</div>
+          <div className="metric-note">
+            {service.mode === 'demo' ? 'Performance needs attention' : 'Records marked degraded'}
+          </div>
         </div>
         <div className="metric-card metric-critical">
           <div className="metric-top">Unavailable</div>
           <strong>{data.resources.filter((item) => item.health === 'Unavailable').length}</strong>
-          <div className="metric-note">No current unavailable resources</div>
+          <div className="metric-note">
+            {service.mode === 'demo'
+              ? 'No current unavailable resources'
+              : 'Records marked unavailable'}
+          </div>
         </div>
       </div>
       <Panel
@@ -437,7 +449,12 @@ function ResourceDrawer({
                 <span>
                   <strong>{event?.type ?? 'Resource check'}</strong>
                   <small>
-                    {id} · {event ? formatDate(event.at) : 'Demo data'}
+                    {id} ·
+                    {event
+                      ? formatDate(event.at)
+                      : service.mode === 'demo'
+                        ? 'Demo data'
+                        : 'API event record unavailable'}
                   </small>
                 </span>
               </div>
@@ -983,9 +1000,15 @@ export function EventsPage() {
   return (
     <div className="page-stack">
       <PageHeading
-        eyebrow="OBSERVABILITY / TELEMETRY"
-        title="Event Stream"
-        subtitle="A chronological view of infrastructure observations and incident signals."
+        eyebrow={
+          service.mode === 'demo' ? 'OBSERVABILITY / TELEMETRY' : 'OBSERVABILITY / API RECORDS'
+        }
+        title={service.mode === 'demo' ? 'Event Stream' : 'Event Records'}
+        subtitle={
+          service.mode === 'demo'
+            ? 'A chronological view of sample infrastructure observations and incident signals.'
+            : 'A chronological view of event records returned by the configured API.'
+        }
         actions={
           service.mode === 'demo' ? (
             <Button size="sm" onClick={() => setPaused(!paused)}>
