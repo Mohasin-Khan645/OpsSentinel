@@ -56,37 +56,33 @@ export interface LocalDemoAuthClient {
   signOut(): void;
 }
 
-function requiredValue(value: string | undefined, name: string): string {
-  const normalizedValue = value?.trim() ?? '';
-
-  if (!normalizedValue) {
-    throw new Error(`Set ${name} in the local challenge environment to enable demo sign-in.`);
-  }
-
-  return normalizedValue;
-}
-
-function requiredPassword(value: string | undefined): string {
-  if (!value?.trim()) {
-    throw new Error(
-      'Set VITE_DEMO_ADMIN_PASSWORD in the local challenge environment to enable demo sign-in.',
-    );
-  }
-
-  return value;
-}
-
 function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-function createConfiguration(environment: LocalDemoAuthEnvironment): LocalDemoAuthConfiguration {
+function createConfiguration(
+  environment: LocalDemoAuthEnvironment,
+): LocalDemoAuthConfiguration | null {
+  const displayName = environment.VITE_DEMO_ADMIN_NAME?.trim() ?? '';
+  const email = environment.VITE_DEMO_ADMIN_EMAIL?.trim() ?? '';
+  const password = environment.VITE_DEMO_ADMIN_PASSWORD ?? '';
+  const configuredValueCount = [displayName, email, password.trim()].filter(Boolean).length;
+
+  if (configuredValueCount === 0) {
+    return null;
+  }
+
+  if (configuredValueCount !== 3) {
+    throw new Error(
+      'Configure VITE_DEMO_ADMIN_NAME, VITE_DEMO_ADMIN_EMAIL, and ' +
+        'VITE_DEMO_ADMIN_PASSWORD together to enable the local challenge Admin account.',
+    );
+  }
+
   return {
-    displayName: requiredValue(environment.VITE_DEMO_ADMIN_NAME, 'VITE_DEMO_ADMIN_NAME'),
-    email: normalizeEmail(
-      requiredValue(environment.VITE_DEMO_ADMIN_EMAIL, 'VITE_DEMO_ADMIN_EMAIL'),
-    ),
-    password: requiredPassword(environment.VITE_DEMO_ADMIN_PASSWORD),
+    displayName,
+    email: normalizeEmail(email),
+    password,
   };
 }
 
@@ -332,7 +328,7 @@ export function createLocalDemoAuth(
         return createRegisteredUser(account, session.expiresAt);
       }
 
-      if (session.email !== configuration.email) {
+      if (!configuration || session.email !== configuration.email) {
         storage.removeItem(DEMO_SESSION_KEY);
         return null;
       }
@@ -349,7 +345,7 @@ export function createLocalDemoAuth(
 
       const expiresAt = nowSeconds + DEMO_SESSION_LIFETIME_SECONDS;
 
-      if (normalizedEmail === configuration.email) {
+      if (configuration && normalizedEmail === configuration.email) {
         if (password !== configuration.password) {
           throw new Error('The email or password is incorrect.');
         }
@@ -397,7 +393,7 @@ export function createLocalDemoAuth(
     async register(input) {
       const registration = validateRegistration(input);
 
-      if (registration.email === configuration.email) {
+      if (configuration && registration.email === configuration.email) {
         throw new Error('An account with this email already exists.');
       }
 

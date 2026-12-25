@@ -110,7 +110,7 @@ function createFakeSdk(sessionSequence) {
   };
 }
 
-test('local demo authentication needs its own credentials and no Cognito configuration', async () => {
+test('demo account authentication works without Cognito or bundled Admin credentials', async () => {
   const vite = await createServer({
     configFile: false,
     root: process.cwd(),
@@ -124,15 +124,35 @@ test('local demo authentication needs its own credentials and no Cognito configu
     );
     const { createLocalDemoAuth } = await vite.ssrLoadModule('/src/auth/localDemoAuth.ts');
     const { resolveDataMode } = await vite.ssrLoadModule('/src/config/dataMode.ts');
+    const storage = createMemoryStorage();
+    const client = createLocalDemoAuth({}, storage);
+    const password = 'Registered-demo-pass-42!';
 
     assert.throws(
       () => createCognitoConfiguration({ VITE_AUTH_MODE: 'cognito' }),
       /VITE_COGNITO_USER_POOL_ID/,
     );
     assert.throws(
-      () => createLocalDemoAuth({ VITE_AUTH_MODE: 'local-demo' }, createMemoryStorage()),
-      /VITE_DEMO_ADMIN_NAME/,
+      () => createLocalDemoAuth({ VITE_DEMO_ADMIN_NAME: 'Challenge Admin' }, createMemoryStorage()),
+      /VITE_DEMO_ADMIN_NAME, VITE_DEMO_ADMIN_EMAIL, and VITE_DEMO_ADMIN_PASSWORD together/,
     );
+
+    await client.register({
+      fullName: 'Registered Demo User',
+      email: 'reader@example.test',
+      password,
+      confirmPassword: password,
+    });
+
+    const user = await client.signIn('reader@example.test', password);
+
+    assert.equal(user.displayName, 'Registered Demo User');
+    assert.deepEqual(user.roles, []);
+    assert.equal(user.hasApiAccessScope, false);
+    assert.equal(client.restoreSession()?.subject, user.subject);
+
+    client.signOut();
+    assert.equal(client.restoreSession(), null);
     assert.equal(resolveDataMode('demo').mode, 'demo');
     assert.equal(resolveDataMode(undefined).mode, 'demo');
   } finally {

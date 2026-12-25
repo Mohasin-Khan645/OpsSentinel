@@ -97,7 +97,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       }
       detail={
         auth.mode === 'demo'
-          ? 'Use the challenge Admin account or create a local read-only demo account.'
+          ? 'Use the configured challenge Admin account or create a browser-local demo account.'
           : 'Use your Cognito account to continue to the protected API workspace.'
       }
       action={auth.mode === 'demo' ? <DemoLoginForm /> : <CognitoLoginActions />}
