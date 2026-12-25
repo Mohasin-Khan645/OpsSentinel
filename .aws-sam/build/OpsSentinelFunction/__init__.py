@@ -1,1 +1,0 @@
-"""OpsSentinel Lambda backend package."""

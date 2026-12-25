@@ -1,0 +1,18 @@
+{
+  "AllowOrigins": [
+    "https://opssentinel.mohasinkhan9825.workers.dev",
+    "http://localhost:5173"
+  ],
+  "AllowMethods": [
+    "GET",
+    "POST",
+    "PATCH",
+    "OPTIONS"
+  ],
+  "AllowHeaders": [
+    "Authorization",
+    "Content-Type",
+    "Idempotency-Key"
+  ],
+  "MaxAge": 600
+}

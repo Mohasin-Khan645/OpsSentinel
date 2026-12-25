@@ -9,6 +9,8 @@ import type {
   RemediationInput,
 } from '../types/models';
 import type { OpsService, RuntimeStatus } from './contracts';
+import type { ApplicationRole } from '../auth/authTypes';
+import { logIncidentDiagnostic } from './incidentDiagnostics';
 
 interface ApiEnvelope<T> {
   data: T;
@@ -19,6 +21,24 @@ interface ApiErrorEnvelope {
     code?: string;
     message?: string;
   };
+}
+
+export interface AwsApiOptions {
+  roles: readonly ApplicationRole[];
+  getAccessToken: () => Promise<string>;
+  onUnauthorized: () => void;
+  createIdempotencyKey?: () => string;
+}
+
+export class ApiRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+  ) {
+    super(message);
+    this.name = 'ApiRequestError';
+  }
 }
 
 function emptyState(): DemoState {
@@ -35,6 +55,43 @@ function emptyState(): DemoState {
   };
 }
 
+function normalizeApiBaseUrl(value: string | undefined): {
+  baseUrl: string;
+  error?: string;
+} {
+  const normalizedValue = value?.trim() ?? '';
+  if (!normalizedValue) {
+    return {
+      baseUrl: '',
+      error: 'Set VITE_API_BASE_URL to the deployed OpsSentinel API URL.',
+    };
+  }
+
+  try {
+    const url = new URL(normalizedValue);
+    const isLocalHttp =
+      url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1');
+    const isSecure = url.protocol === 'https:';
+
+    if ((!isSecure && !isLocalHttp) || url.username || url.password || url.search || url.hash) {
+      return {
+        baseUrl: '',
+        error:
+          'VITE_API_BASE_URL must use HTTPS, or HTTP on localhost for development, without credentials or query parameters.',
+      };
+    }
+
+    return {
+      baseUrl: url.toString().replace(/\/+$/, ''),
+    };
+  } catch {
+    return {
+      baseUrl: '',
+      error: 'VITE_API_BASE_URL must be a valid HTTPS API URL.',
+    };
+  }
+}
+
 export class AwsApiService implements OpsService {
   readonly mode = 'aws' as const;
 
@@ -48,20 +105,23 @@ export class AwsApiService implements OpsService {
 
   private configurationError?: string;
 
-  constructor(baseUrl: string | undefined, configurationError?: string) {
-    this.baseUrl = (baseUrl ?? '').trim().replace(/\/+$/, '');
-    this.configurationError = configurationError;
+  private options?: AwsApiOptions;
+
+  private pendingCreateKeys = new Map<string, string>();
+
+  constructor(baseUrl: string | undefined, configurationError?: string, options?: AwsApiOptions) {
+    const normalizedApiBaseUrl = normalizeApiBaseUrl(baseUrl);
+    this.baseUrl = normalizedApiBaseUrl.baseUrl;
+    this.configurationError = configurationError ?? normalizedApiBaseUrl.error;
+    this.options = options;
     this.runtime = {
       mode: 'aws',
       state: 'loading',
       apiBaseUrl: this.baseUrl || undefined,
-      message: configurationError,
+      message: this.configurationError,
     };
-    if (configurationError) {
+    if (this.configurationError) {
       this.runtime.state = 'error';
-    } else if (!this.baseUrl) {
-      this.runtime.state = 'error';
-      this.runtime.message = 'Set VITE_API_BASE_URL to the deployed OpsSentinel API URL.';
     }
   }
 
@@ -96,15 +156,17 @@ export class AwsApiService implements OpsService {
     this.setRuntime({ ...this.runtime, state: 'loading', message: undefined });
 
     try {
+      const canRespond = this.hasAnyRole('ADMIN', 'RESPONDER');
+      const isAdmin = this.hasAnyRole('ADMIN');
       const [health, incidents, resources, events, remediations, recoveries, audit] =
         await Promise.all([
           this.request<{ status: string }>('/health'),
           this.request<Incident[]>('/incidents'),
-          this.request<DemoState['resources']>('/resources'),
-          this.request<DemoState['events']>('/events'),
+          canRespond ? this.request<DemoState['resources']>('/resources') : Promise.resolve([]),
+          canRespond ? this.request<DemoState['events']>('/events') : Promise.resolve([]),
           this.request<Remediation[]>('/remediations'),
-          this.request<DemoState['recoveries']>('/recovery'),
-          this.request<AuditEntry[]>('/audit'),
+          canRespond ? this.request<DemoState['recoveries']>('/recovery') : Promise.resolve([]),
+          isAdmin ? this.request<AuditEntry[]>('/audit') : Promise.resolve([]),
         ]);
 
       this.state = {
@@ -148,9 +210,69 @@ export class AwsApiService implements OpsService {
   }
 
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const isIncidentCreate = method === 'POST' && path === '/incidents';
+    const diagnostic = (
+      phase: Parameters<typeof logIncidentDiagnostic>[0],
+      details: Parameters<typeof logIncidentDiagnostic>[1] = {},
+    ) => {
+      if (isIncidentCreate) {
+        logIncidentDiagnostic(phase, {
+          method: 'POST',
+          path: '/incidents',
+          apiBaseUrl: this.baseUrl || undefined,
+          ...details,
+        });
+      }
+    };
+
     if (!this.baseUrl) {
+      diagnostic('request_blocked', { reason: 'api_base_url_missing' });
       throw new Error('Set VITE_API_BASE_URL to the deployed OpsSentinel API URL.');
     }
+
+    if (!this.options) {
+      diagnostic('request_blocked', {
+        reason: 'authentication_unavailable',
+        accessTokenAvailable: false,
+      });
+      throw new Error('AWS API requests require an authenticated Cognito session.');
+    }
+
+    let accessToken: string;
+    try {
+      accessToken = await this.options.getAccessToken();
+    } catch {
+      diagnostic('request_blocked', {
+        reason: 'access_token_unavailable',
+        accessTokenAvailable: false,
+      });
+      throw new Error('A Cognito access token is not available. Sign in again and retry.');
+    }
+
+    const accessTokenAvailable = typeof accessToken === 'string' && accessToken.length > 0;
+    diagnostic('access_token_available', { accessTokenAvailable });
+    if (!accessTokenAvailable) {
+      diagnostic('request_blocked', {
+        reason: 'access_token_unavailable',
+        accessTokenAvailable: false,
+      });
+      throw new Error('A Cognito access token is not available. Sign in again and retry.');
+    }
+
+    const headers = new Headers(init?.headers);
+
+    if (init?.body) {
+      headers.set('Content-Type', 'application/json');
+    }
+
+    headers.set('Authorization', `Bearer ${accessToken}`);
+    diagnostic('fetch_started', {
+      accessTokenAvailable: true,
+      authorizationHeaderPresent: Boolean(headers.get('authorization')),
+      contentType: headers.get('content-type'),
+      bodyPresent: Boolean(init?.body),
+    });
 
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 10000);
@@ -160,33 +282,45 @@ export class AwsApiService implements OpsService {
         ...init,
         signal: controller.signal,
         credentials: 'omit',
-        headers: {
-          ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
-          ...init?.headers,
-        },
+        headers,
       });
+      diagnostic('http_response_received', { httpStatus: response.status });
       let payload: ApiEnvelope<T> & ApiErrorEnvelope;
       try {
         payload = (await response.json()) as ApiEnvelope<T> & ApiErrorEnvelope;
       } catch {
+        diagnostic('request_failed', { reason: 'invalid_json_response' });
         throw new Error('The OpsSentinel API returned an invalid JSON response.');
       }
 
       if (!response.ok) {
         const message =
           payload.error?.message ?? `API request failed with status ${response.status}.`;
-        throw new Error(message);
+
+        if (response.status === 401) {
+          this.options.onUnauthorized();
+        }
+
+        throw new ApiRequestError(message, response.status, payload.error?.code);
       }
 
       return payload.data;
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
+        diagnostic('request_failed', { reason: 'request_timeout' });
         throw new Error('The OpsSentinel API request timed out.');
       }
       if (error instanceof TypeError) {
+        diagnostic('request_failed', { reason: 'network_or_cors' });
         throw new Error(
           'The OpsSentinel API could not be reached. Check the API URL and CORS origin.',
         );
+      }
+      if (error instanceof ApiRequestError) {
+        diagnostic('request_failed', {
+          reason: 'http_error',
+          httpStatus: error.status,
+        });
       }
       throw error;
     } finally {
@@ -194,8 +328,46 @@ export class AwsApiService implements OpsService {
     }
   }
 
+  private hasAnyRole(...roles: ApplicationRole[]): boolean {
+    return roles.some((role) => this.options?.roles.includes(role));
+  }
+
   private async refreshAfterWrite<T>(path: string, init?: RequestInit): Promise<T> {
     const result = await this.request<T>(path, init);
+    await this.refresh();
+    return result;
+  }
+
+  private async createWithIdempotency<T>(path: string, input: unknown): Promise<T> {
+    const body = JSON.stringify(input);
+    const requestFingerprint = `${path}\n${body}`;
+    let idempotencyKey = this.pendingCreateKeys.get(requestFingerprint);
+
+    if (!idempotencyKey) {
+      idempotencyKey = this.options?.createIdempotencyKey?.() ?? globalThis.crypto?.randomUUID();
+      if (!idempotencyKey) {
+        if (path === '/incidents') {
+          logIncidentDiagnostic('request_blocked', {
+            method: 'POST',
+            path: '/incidents',
+            apiBaseUrl: this.baseUrl || undefined,
+            reason: 'idempotency_key_unavailable',
+            accessTokenAvailable: false,
+          });
+        }
+        throw new Error('Secure idempotency key generation is unavailable.');
+      }
+      this.pendingCreateKeys.set(requestFingerprint, idempotencyKey);
+    }
+
+    const result = await this.request<T>(path, {
+      method: 'POST',
+      body,
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+    });
+    this.pendingCreateKeys.delete(requestFingerprint);
     await this.refresh();
     return result;
   }
@@ -211,10 +383,7 @@ export class AwsApiService implements OpsService {
   }
 
   async createIncident(input: IncidentInput) {
-    return this.refreshAfterWrite<Incident>('/incidents', {
-      method: 'POST',
-      body: JSON.stringify(input),
-    });
+    return this.createWithIdempotency<Incident>('/incidents', input);
   }
 
   async updateIncidentStatus(id: string, status: IncidentStatus) {
@@ -241,10 +410,7 @@ export class AwsApiService implements OpsService {
   }
 
   async createRemediation(input: RemediationInput) {
-    return this.refreshAfterWrite<Remediation>('/remediations', {
-      method: 'POST',
-      body: JSON.stringify(input),
-    });
+    return this.createWithIdempotency<Remediation>('/remediations', input);
   }
 
   async approveRemediation(id: string) {

@@ -10,6 +10,7 @@ import {
 import type { DemoState } from '../types/models';
 import { createOpsService } from '../services/createOpsService';
 import type { OpsService, RuntimeStatus } from '../services/contracts';
+import { useAuth } from '../auth/AuthProvider';
 
 interface OpsContextValue {
   data: DemoState;
@@ -19,9 +20,15 @@ interface OpsContextValue {
 }
 const Context = createContext<OpsContextValue | null>(null);
 export function OpsProvider({ children }: { children: ReactNode }) {
+  const auth = useAuth();
   const service = useMemo(
-    () => createOpsService(import.meta.env.VITE_DATA_MODE, import.meta.env.VITE_API_BASE_URL),
-    [],
+    () =>
+      createOpsService(auth.mode, import.meta.env.VITE_API_BASE_URL, {
+        roles: auth.user?.roles ?? [],
+        getAccessToken: auth.getAccessToken,
+        onUnauthorized: auth.handleUnauthorized,
+      }),
+    [auth.getAccessToken, auth.handleUnauthorized, auth.mode, auth.user?.roles],
   );
   const data = useSyncExternalStore(service.subscribe, service.getSnapshot, service.getSnapshot);
   const runtime = useSyncExternalStore(

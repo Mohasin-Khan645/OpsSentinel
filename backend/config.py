@@ -12,7 +12,6 @@ class ConfigurationError(RuntimeError):
 class Settings:
     table_name: str
     region: str
-    actor: str
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -25,10 +24,8 @@ class Settings:
             or os.environ.get("AWS_DEFAULT_REGION")
             or "ap-south-1"
         )
-        actor = os.environ.get("SERVICE_ACTOR", "opssentinel-api").strip()
 
         return cls(
             table_name=table_name,
             region=region,
-            actor=actor or "opssentinel-api",
         )

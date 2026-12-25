@@ -1,6 +1,11 @@
 node_modules/
 dist/
+.aws-sam/
 *.tsbuildinfo
 __pycache__/
 *.py[cod]
 .DS_Store
+
+# Local environment configuration
+.env.staging
+.env.challenge

@@ -7,6 +7,7 @@ import re
 from typing import Any
 from urllib.parse import unquote
 
+from authorization import ADMIN, RESPONDER, Principal
 from audit import AuditLogger, utc_now
 from errors import ApiError, NotFoundError, ValidationError
 from http_response import response, success
@@ -22,6 +23,7 @@ class HttpRequest:
     method: str
     path: str
     body: Any
+    idempotency_key: str | None = None
 
 
 def parse_request(event: dict[str, Any]) -> HttpRequest:
@@ -40,7 +42,44 @@ def parse_request(event: dict[str, Any]) -> HttpRequest:
             path = path[len(stage_prefix) :]
 
     body = _parse_body(event)
-    return HttpRequest(method=method, path=path, body=body)
+    idempotency_key = None
+    if method == "POST" and path in {"/incidents", "/remediations"}:
+        idempotency_key = _parse_idempotency_key(event)
+
+    return HttpRequest(
+        method=method,
+        path=path,
+        body=body,
+        idempotency_key=idempotency_key,
+    )
+
+
+def _parse_idempotency_key(event: dict[str, Any]) -> str | None:
+    headers = event.get("headers") or {}
+    if not isinstance(headers, dict):
+        raise ValidationError("Request headers are invalid.")
+
+    header_value = next(
+        (
+            value
+            for name, value in headers.items()
+            if isinstance(name, str) and name.lower() == "idempotency-key"
+        ),
+        None,
+    )
+    if header_value is None:
+        return None
+    if not isinstance(header_value, str):
+        raise ValidationError("Idempotency-Key must be a string.")
+
+    key = header_value.strip()
+    if not re.fullmatch(r"[A-Za-z0-9._~-]{1,128}", key):
+        raise ValidationError(
+            "Idempotency-Key must contain 1 to 128 letters, numbers, dots, "
+            "underscores, hyphens, or tildes."
+        )
+
+    return key
 
 
 def _parse_body(event: dict[str, Any]) -> Any:
@@ -69,7 +108,7 @@ def dispatch(
     request: HttpRequest,
     repository: DynamoRepository,
     *,
-    actor: str,
+    principal: Principal,
 ) -> dict[str, Any]:
     if request.method == "OPTIONS":
         return response(204, {})
@@ -77,15 +116,21 @@ def dispatch(
     if request.method == "GET" and request.path == "/health":
         return _health(repository)
 
-    audit = AuditLogger(repository, actor)
-    incidents = IncidentService(repository, audit)
-    remediations = RemediationService(repository, audit)
+    audit = AuditLogger(repository, principal.subject)
+    incidents = IncidentService(repository, audit, principal)
+    remediations = RemediationService(repository, audit, principal)
 
     if request.path == "/incidents":
         if request.method == "GET":
             return success(incidents.list())
         if request.method == "POST":
-            return success(incidents.create(request.body), status_code=201)
+            return success(
+                incidents.create(
+                    request.body,
+                    idempotency_key=request.idempotency_key,
+                ),
+                status_code=201,
+            )
 
     incident_match = re.fullmatch(r"/incidents/([^/]+)(?:/status)?", request.path)
     if incident_match:
@@ -96,16 +141,30 @@ def dispatch(
             return success(incidents.update_status(identifier, request.body))
 
     if request.method == "GET" and request.path == "/resources":
+        principal.require_any_role(ADMIN, RESPONDER)
         return success(repository.list("RESOURCE"))
     if request.method == "GET" and request.path == "/events":
+        principal.require_any_role(ADMIN, RESPONDER)
         return success(repository.list("EVENT"))
     if request.method == "GET" and request.path == "/recovery":
+        principal.require_any_role(ADMIN, RESPONDER)
         return success(repository.list("RECOVERY"))
     if request.method == "GET" and request.path == "/remediations":
         return success(remediations.list())
+    remediation_detail_match = re.fullmatch(r"/remediations/([^/]+)", request.path)
+    if request.method == "GET" and remediation_detail_match:
+        identifier = unquote(remediation_detail_match.group(1))
+        return success(remediations.get(identifier))
     if request.method == "POST" and request.path == "/remediations":
-        return success(remediations.create(request.body), status_code=201)
+        return success(
+            remediations.create(
+                request.body,
+                idempotency_key=request.idempotency_key,
+            ),
+            status_code=201,
+        )
     if request.method == "GET" and request.path == "/audit":
+        principal.require_any_role(ADMIN)
         return success(repository.list("AUDIT", limit=200))
 
     remediation_match = re.fullmatch(

@@ -1,18 +1,172 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: OpsSentinel incident API and single-table DynamoDB persistence.
+Description: OpsSentinel Cognito-authenticated incident API and single-table DynamoDB persistence.
 
 Parameters:
+  ApiStageName:
+    Type: String
+    Default: prod
+    Description: HTTP API stage name for this stack.
+    AllowedPattern: '^[A-Za-z0-9_-]+$'
+    ConstraintDescription: Use only letters, numbers, hyphens, and underscores.
+  ApiExecutionRoleName:
+    Type: String
+    Default: opssentinel-backend-execution-role
+    Description: Globally unique Lambda execution-role name for this stack.
+    MaxLength: 64
+    AllowedPattern: '^[A-Za-z0-9+=,.@_-]+$'
+    ConstraintDescription: Use valid IAM role-name characters and at most 64 characters.
   AllowedOrigin:
     Type: String
     Default: http://localhost:5173
-    Description: Exact browser origin allowed to call the API.
-  ServiceActor:
+    Description: Primary exact frontend origin allowed to call the API.
+  LocalDevelopmentOrigin:
     Type: String
-    Default: opssentinel-api
-    Description: Server-assigned actor used for API-authored audit entries.
+    Default: http://localhost:5173
+    Description: Exact local frontend origin allowed to call the API during development.
+  CognitoDomainPrefix:
+    Type: String
+    Description: Unique Cognito hosted UI domain prefix for this AWS region.
+    AllowedPattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+    ConstraintDescription: Use 1 to 63 lowercase letters, numbers, and hyphens.
+  CognitoCallbackUrls:
+    Type: CommaDelimitedList
+    Default: http://localhost:5173/auth/callback
+    Description: Comma-separated browser callback URLs allowed by the app client.
+  CognitoLogoutUrls:
+    Type: CommaDelimitedList
+    Default: http://localhost:5173/
+    Description: Comma-separated browser logout URLs allowed by the app client.
+  EnableDataProtection:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: Enable DynamoDB deletion protection and seven-day point-in-time recovery.
+  EnableMonitoring:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: Enable API access logs and CloudWatch alarms for this stack.
+  LogRetentionDays:
+    Type: Number
+    Default: 7
+    AllowedValues:
+      - 1
+      - 3
+      - 5
+      - 7
+      - 14
+      - 30
+      - 60
+      - 90
+      - 120
+      - 150
+      - 180
+      - 365
+      - 400
+      - 545
+      - 731
+      - 1827
+      - 3653
+    Description: CloudWatch log retention in days. The production-preserving default is seven days.
+
+Conditions:
+  DataProtectionEnabled: !Equals
+    - !Ref EnableDataProtection
+    - 'true'
+  MonitoringEnabled: !Equals
+    - !Ref EnableMonitoring
+    - 'true'
 
 Resources:
+  OpsSentinelUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub ${AWS::StackName}-users
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      AutoVerifiedAttributes:
+        - email
+      MfaConfiguration: 'ON'
+      EnabledMfas:
+        - SOFTWARE_TOKEN_MFA
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          RequireUppercase: true
+          TemporaryPasswordValidityDays: 7
+
+  OpsSentinelUserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: !Ref CognitoDomainPrefix
+      UserPoolId: !Ref OpsSentinelUserPool
+
+  OpsSentinelApiResourceServer:
+    Type: AWS::Cognito::UserPoolResourceServer
+    Properties:
+      Identifier: opssentinel-api
+      Name: OpsSentinel API
+      UserPoolId: !Ref OpsSentinelUserPool
+      Scopes:
+        - ScopeName: access
+          ScopeDescription: Access the authenticated OpsSentinel API.
+
+  OpsSentinelUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    DependsOn: OpsSentinelApiResourceServer
+    Properties:
+      ClientName: !Sub ${AWS::StackName}-browser
+      UserPoolId: !Ref OpsSentinelUserPool
+      GenerateSecret: false
+      EnableTokenRevocation: true
+      PreventUserExistenceErrors: ENABLED
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows:
+        - code
+      AllowedOAuthScopes:
+        - opssentinel-api/access
+      SupportedIdentityProviders:
+        - COGNITO
+      CallbackURLs: !Ref CognitoCallbackUrls
+      LogoutURLs: !Ref CognitoLogoutUrls
+      AccessTokenValidity: 15
+      RefreshTokenValidity: 7
+      TokenValidityUnits:
+        AccessToken: minutes
+        RefreshToken: days
+      RefreshTokenRotation:
+        Feature: ENABLED
+        RetryGracePeriodSeconds: 10
+
+  OpsSentinelAdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: OpsSentinel-Admin
+      Description: Full access to supported OpsSentinel application functions.
+      UserPoolId: !Ref OpsSentinelUserPool
+
+  OpsSentinelResponderGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: OpsSentinel-Responder
+      Description: Incident response and remediation proposal access.
+      UserPoolId: !Ref OpsSentinelUserPool
+
+  OpsSentinelApproverGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: OpsSentinel-Approver
+      Description: Remediation proposal review and decision access.
+      UserPoolId: !Ref OpsSentinelUserPool
+
   OpsSentinelTable:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -43,17 +197,36 @@ Resources:
             ProjectionType: ALL
       SSESpecification:
         SSEEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      DeletionProtectionEnabled: !If
+        - DataProtectionEnabled
+        - true
+        - !Ref AWS::NoValue
+      PointInTimeRecoverySpecification: !If
+        - DataProtectionEnabled
+        - PointInTimeRecoveryEnabled: true
+          RecoveryPeriodInDays: 7
+        - !Ref AWS::NoValue
 
   ApiLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub /aws/lambda/${AWS::StackName}-api
-      RetentionInDays: 7
+      RetentionInDays: !Ref LogRetentionDays
+
+  ApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: MonitoringEnabled
+    Properties:
+      LogGroupName: !Sub /aws/apigateway/${AWS::StackName}-access
+      RetentionInDays: !Ref LogRetentionDays
 
   ApiExecutionRole:
     Type: AWS::IAM::Role
     Properties:
-      RoleName: opssentinel-backend-execution-role
+      RoleName: !Ref ApiExecutionRoleName
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -76,6 +249,10 @@ Resources:
                   - !Sub ${OpsSentinelTable.Arn}/index/EntityTimeIndex
               - Effect: Allow
                 Action:
+                  - dynamodb:TransactWriteItems
+                Resource: !GetAtt OpsSentinelTable.Arn
+              - Effect: Allow
+                Action:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub ${ApiLogGroup.Arn}:*
@@ -83,21 +260,97 @@ Resources:
   OpsSentinelApi:
     Type: AWS::Serverless::HttpApi
     Properties:
-      StageName: prod
+      StageName: !Ref ApiStageName
+      AccessLogSettings: !If
+        - MonitoringEnabled
+        - DestinationArn: !GetAtt ApiAccessLogGroup.Arn
+          Format: '{"requestId":"$context.requestId","routeKey":"$context.routeKey","status":"$context.status","responseLatency":"$context.responseLatency","responseLength":"$context.responseLength"}'
+        - !Ref AWS::NoValue
+      Auth:
+        DefaultAuthorizer: CognitoJwtAuthorizer
+        Authorizers:
+          CognitoJwtAuthorizer:
+            IdentitySource: '$request.header.Authorization'
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${OpsSentinelUserPool}
+              audience:
+                - !Ref OpsSentinelUserPoolClient
       CorsConfiguration:
         AllowOrigins:
           - !Ref AllowedOrigin
+          - !Ref LocalDevelopmentOrigin
         AllowMethods:
           - GET
           - POST
           - PATCH
           - OPTIONS
         AllowHeaders:
-          - content-type
+          - Authorization
+          - Content-Type
+          - Idempotency-Key
         MaxAge: 600
       DefaultRouteSettings:
         ThrottlingBurstLimit: 50
         ThrottlingRateLimit: 100
+
+  LambdaErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: MonitoringEnabled
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-lambda-errors
+      AlarmDescription: Three or more Lambda errors in a five-minute period.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref OpsSentinelFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+  LambdaDurationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: MonitoringEnabled
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-lambda-duration
+      AlarmDescription: Average Lambda duration exceeds eight seconds for two consecutive periods.
+      Namespace: AWS/Lambda
+      MetricName: Duration
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref OpsSentinelFunction
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 8000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+  HttpApi5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: MonitoringEnabled
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-http-api-5xx
+      AlarmDescription: Three or more API Gateway HTTP API 5xx responses in a five-minute period.
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref OpsSentinelApi
+        - Name: Stage
+          Value: !Ref ApiStageName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
 
   OpsSentinelFunction:
     Type: AWS::Serverless::Function
@@ -119,7 +372,10 @@ Resources:
       Environment:
         Variables:
           TABLE_NAME: !Ref OpsSentinelTable
-          SERVICE_ACTOR: !Ref ServiceActor
+          CORS_ALLOWED_ORIGINS: !Join
+            - ","
+            - - !Ref AllowedOrigin
+              - !Ref LocalDevelopmentOrigin
       Events:
         ApiProxy:
           Type: HttpApi
@@ -128,11 +384,33 @@ Resources:
             Path: /{proxy+}
             Method: ANY
             PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+              AuthorizationScopes:
+                - opssentinel-api/access
+        CorsPreflight:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OpsSentinelApi
+            Path: /{proxy+}
+            Method: OPTIONS
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: NONE
 
 Outputs:
   ApiBaseUrl:
     Description: OpsSentinel HTTP API base URL.
-    Value: !Sub https://${OpsSentinelApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/prod
+    Value: !Sub https://${OpsSentinelApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${ApiStageName}
   DynamoTableName:
     Description: DynamoDB table containing API-managed records.
     Value: !Ref OpsSentinelTable
+  CognitoUserPoolId:
+    Description: Cognito User Pool used to authenticate browser users.
+    Value: !Ref OpsSentinelUserPool
+  CognitoAppClientId:
+    Description: Public browser app client identifier.
+    Value: !Ref OpsSentinelUserPoolClient
+  CognitoHostedUiUrl:
+    Description: Cognito hosted UI base URL for this pool.
+    Value: !Sub https://${CognitoDomainPrefix}.auth.${AWS::Region}.amazoncognito.com

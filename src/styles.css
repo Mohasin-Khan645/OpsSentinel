@@ -91,6 +91,187 @@ textarea:focus-visible {
   white-space: nowrap;
 }
 
+.auth-screen {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 24px;
+  background: var(--bg);
+}
+.auth-card {
+  width: min(100%, 440px);
+  padding: 30px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+}
+.auth-brand-mark {
+  display: flex;
+  width: 34px;
+  height: 34px;
+  align-items: end;
+  justify-content: center;
+  gap: 4px;
+  margin-bottom: 26px;
+  padding: 8px 7px;
+  border: 1px solid #806841;
+  background: #28241d;
+}
+.auth-brand-mark span {
+  width: 4px;
+  background: var(--amber);
+}
+.auth-brand-mark span:nth-child(1) {
+  height: 9px;
+  opacity: 0.65;
+}
+.auth-brand-mark span:nth-child(2) {
+  height: 16px;
+}
+.auth-brand-mark span:nth-child(3) {
+  height: 12px;
+  opacity: 0.8;
+}
+.auth-card h1 {
+  margin: 9px 0 10px;
+  color: var(--text);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+}
+.auth-card p {
+  margin: 0;
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.65;
+}
+.auth-form {
+  display: grid;
+  width: 100%;
+  gap: 13px;
+}
+.auth-field {
+  display: grid;
+  gap: 6px;
+  color: #b8bfbe;
+  font-size: 11px;
+  font-weight: 550;
+}
+.auth-input {
+  width: 100%;
+  min-height: 39px;
+  padding: 0 11px;
+  border: 1px solid #394044;
+  border-radius: 4px;
+  background: #15191b;
+  color: var(--text);
+}
+.auth-input:focus {
+  border-color: #9b7745;
+  outline: 2px solid #9b774533;
+}
+.auth-password-wrap {
+  position: relative;
+  display: block;
+}
+.auth-password-wrap .auth-input {
+  padding-right: 58px;
+}
+.auth-password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  padding: 4px;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  color: #c4a36b;
+  font-size: 10px;
+  cursor: pointer;
+}
+.auth-form .auth-button {
+  width: 100%;
+  min-height: 39px;
+  margin-top: 3px;
+}
+.auth-button:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+.auth-error {
+  padding: 9px 10px;
+  border-left: 2px solid var(--red);
+  background: #251c1d;
+  color: #e0a5a5 !important;
+  font-size: 11px !important;
+}
+.auth-success {
+  padding: 9px 10px;
+  border-left: 2px solid var(--green);
+  background: #1b2420;
+  color: #afd0b9 !important;
+  font-size: 11px !important;
+}
+.auth-card .auth-form-note {
+  margin-top: 1px;
+  color: #7f898b;
+  font-size: 10px;
+}
+.auth-actions {
+  display: flex;
+  margin-top: 24px;
+}
+.auth-action-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.auth-button {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 14px;
+  border: 1px solid #9b7745;
+  border-radius: 4px;
+  background: #403421;
+  color: #ead7b9;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.auth-button:hover {
+  background: #4a3b26;
+}
+.auth-button-secondary {
+  border-color: var(--border);
+  background: var(--elevated);
+  color: var(--text);
+}
+.auth-button-secondary:hover {
+  background: #2a3033;
+}
+.auth-loading-mark {
+  display: block;
+  width: 18px;
+  height: 18px;
+  margin-top: 22px;
+  border: 2px solid #4d5151;
+  border-top-color: var(--amber);
+  border-radius: 50%;
+  animation: auth-spin 0.8s linear infinite;
+}
+@keyframes auth-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.auth-signout {
+  color: #9d8580;
+}
+.auth-signout:hover {
+  color: #e6b5a9;
+}
+
 .app-frame {
   display: flex;
   min-height: 100vh;
@@ -446,6 +627,21 @@ textarea:focus-visible {
   border: 1px solid var(--amber);
   border-radius: 1px;
   transform: rotate(45deg);
+}
+.demo-mode-return,
+.auth-mode-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #c8a66b;
+  font-size: 10px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.demo-mode-return:hover,
+.auth-mode-link:hover {
+  color: #ead7b9;
 }
 .connection-status {
   display: inline-flex;
@@ -2983,6 +3179,10 @@ select option {
   padding: 7px 1px;
   border-bottom: 1px solid #2c3235;
   cursor: pointer;
+}
+.setting-toggle-row.setting-toggle-disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
 }
 .setting-toggle-row:last-child {
   border-bottom: 0;

@@ -1,6 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { z } from 'zod';
 import {
   ArrowDown,
   ArrowUp,
@@ -14,6 +13,7 @@ import {
   RotateCw,
 } from 'lucide-react';
 import { useOps } from '../app/OpsProvider';
+import { useAuth } from '../auth/AuthProvider';
 import {
   Button,
   Drawer,
@@ -29,6 +29,7 @@ import {
   formatRelative,
 } from '../components/ui/Shared';
 import type { IncidentInput, Severity } from '../types/models';
+import { submitIncidentForm } from './incidentSubmission';
 
 function Pager({
   page,
@@ -498,27 +499,16 @@ function ResourceDrawer({
   );
 }
 
-const incidentSchema = z.object({
-  title: z
-    .string()
-    .trim()
-    .min(5, 'Enter at least 5 characters.')
-    .max(120, 'Keep the title under 120 characters.'),
-  description: z.string().trim().min(12, 'Add a short operational description.').max(1000),
-  severity: z.enum(['Critical', 'Warning', 'Info']),
-  category: z.string().min(1),
-  resourceId: z.string().min(1),
-  environment: z.string().min(1),
-});
-
 export function IncidentsPage() {
   const { data, service } = useOps();
+  const auth = useAuth();
   const navigate = useNavigate();
   const [tab, setTab] = useState('All');
   const [search, setSearch] = useState('');
   const [severity, setSeverity] = useState('All severities');
   const [status, setStatus] = useState('All statuses');
   const [createOpen, setCreateOpen] = useState(false);
+  const canCreateIncident = auth.hasAnyRole('ADMIN', 'RESPONDER');
   const [sort, setSort] = useState('detectedAt');
   const [direction, setDirection] = useState<'asc' | 'desc'>('desc');
   const tabs = ['All', 'Open', 'Investigating', 'Mitigated', 'Resolved', 'False Positive'];
@@ -572,10 +562,12 @@ export function IncidentsPage() {
         title="Incident Management"
         subtitle="Investigate, prioritize, and track infrastructure incidents."
         actions={
-          <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-            <Plus size={15} />
-            Create incident
-          </Button>
+          canCreateIncident ? (
+            <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+              <Plus size={15} />
+              Create incident
+            </Button>
+          ) : undefined
         }
       />
       <div className="demo-notice">
@@ -590,10 +582,12 @@ export function IncidentsPage() {
               : 'Incidents are persisted by the API. AWS event ingestion and identity are not configured.'}
           </span>
         </span>
-        <Button size="sm" onClick={() => setCreateOpen(true)}>
-          <Plus size={13} />
-          Report incident
-        </Button>
+        {canCreateIncident && (
+          <Button size="sm" onClick={() => setCreateOpen(true)}>
+            <Plus size={13} />
+            Report incident
+          </Button>
+        )}
       </div>
       <div className="metric-grid metric-grid-five">
         <div className="metric-card">
@@ -782,7 +776,7 @@ export function IncidentsPage() {
           />
         )}
       </Panel>
-      {createOpen && (
+      {createOpen && canCreateIncident && (
         <CreateIncidentModal
           close={() => setCreateOpen(false)}
           onCreated={(id) => {
@@ -803,6 +797,7 @@ function CreateIncidentModal({
   onCreated: (id: string) => void;
 }) {
   const { data, service, toast } = useOps();
+  const auth = useAuth();
   const [form, setForm] = useState<IncidentInput>({
     title: '',
     description: '',
@@ -815,29 +810,28 @@ function CreateIncidentModal({
   const [saving, setSaving] = useState(false);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const result = incidentSchema.safeParse(form);
-    if (!result.success) {
-      setErrors(
-        Object.fromEntries(
-          result.error.issues.map((issue) => [String(issue.path[0]), issue.message]),
-        ),
-      );
-      return;
-    }
     setErrors({});
     setSaving(true);
-    try {
-      const incident = await service.createIncident(result.data);
-      toast(
-        service.mode === 'demo'
-          ? `${incident.id} created in the local register.`
-          : `${incident.id} created through the OpsSentinel API.`,
-      );
-      onCreated(incident.id);
-    } catch (error) {
-      toast(error instanceof Error ? error.message : 'The incident could not be saved.', 'error');
+
+    const result = await submitIncidentForm(service, auth.mode, form);
+    if (result.status === 'invalid') {
+      setErrors(result.errors);
       setSaving(false);
+      return;
     }
+
+    if (result.status === 'failed') {
+      toast(result.message, 'error');
+      setSaving(false);
+      return;
+    }
+
+    toast(
+      result.mode === 'demo'
+        ? `${result.id} created in the local register.`
+        : `${result.id} created through the OpsSentinel API.`,
+    );
+    onCreated(result.id);
   };
   return (
     <div

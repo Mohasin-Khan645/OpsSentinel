@@ -13,6 +13,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { useOps } from '../app/OpsProvider';
+import { useAuth } from '../auth/AuthProvider';
 import {
   Button,
   ConfirmDialog,
@@ -28,6 +29,8 @@ export function IncidentDetailPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const { data, runtime, service, toast } = useOps();
+  const auth = useAuth();
+  const canRespond = auth.hasAnyRole('ADMIN', 'RESPONDER');
   const incident = data.incidents.find((item) => item.id === id);
   const [confirm, setConfirm] = useState<IncidentStatus | null>(null);
   const [statusMenu, setStatusMenu] = useState(false);
@@ -147,34 +150,36 @@ export function IncidentDetailPage() {
               <StatusBadge value={incident.status} />
               <SeverityMark value={incident.severity} />
             </div>
-            <div className="status-menu-wrap">
-              <Button size="sm" onClick={() => setStatusMenu(!statusMenu)}>
-                Update status <ChevronDown size={13} />
-              </Button>
-              {statusMenu && (
-                <div className="status-menu">
-                  {(
-                    [
-                      'Open',
-                      'Investigating',
-                      'Mitigated',
-                      'Resolved',
-                      'False Positive',
-                    ] as IncidentStatus[]
-                  ).map((value) => (
-                    <button
-                      key={value}
-                      disabled={incident.status === value}
-                      onClick={() => quickAction(value)}
-                    >
-                      {value === incident.status && <Check size={13} />}
-                      {value !== incident.status && <span className="menu-spacer" />}
-                      {value}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            {canRespond && (
+              <div className="status-menu-wrap">
+                <Button size="sm" onClick={() => setStatusMenu(!statusMenu)}>
+                  Update status <ChevronDown size={13} />
+                </Button>
+                {statusMenu && (
+                  <div className="status-menu">
+                    {(
+                      [
+                        'Open',
+                        'Investigating',
+                        'Mitigated',
+                        'Resolved',
+                        'False Positive',
+                      ] as IncidentStatus[]
+                    ).map((value) => (
+                      <button
+                        key={value}
+                        disabled={incident.status === value}
+                        onClick={() => quickAction(value)}
+                      >
+                        {value === incident.status && <Check size={13} />}
+                        {value !== incident.status && <span className="menu-spacer" />}
+                        {value}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </>
         }
       />
@@ -388,20 +393,22 @@ export function IncidentDetailPage() {
                 </div>
               </div>
             )}
-            <div className="recommendation-actions">
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() =>
-                  remediation
-                    ? navigate(`/remediation?request=${remediation.id}`)
-                    : setRequestOpen(true)
-                }
-              >
-                {remediation ? 'Review remediation' : 'Create request'} <ArrowUpRight size={14} />
-              </Button>
-              <span>{service.mode === 'demo' ? 'SIMULATED ONLY' : 'APPROVAL REQUIRED'}</span>
-            </div>
+            {canRespond && (
+              <div className="recommendation-actions">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() =>
+                    remediation
+                      ? navigate(`/remediation?request=${remediation.id}`)
+                      : setRequestOpen(true)
+                  }
+                >
+                  {remediation ? 'Review remediation' : 'Create request'} <ArrowUpRight size={14} />
+                </Button>
+                <span>{service.mode === 'demo' ? 'SIMULATED ONLY' : 'APPROVAL REQUIRED'}</span>
+              </div>
+            )}
             <p className="recommendation-disclaimer">
               {service.mode === 'demo'
                 ? 'No AWS resources are changed by this demo workflow.'
@@ -454,56 +461,58 @@ export function IncidentDetailPage() {
               </>
             )}
           </Panel>
-          <Panel
-            title="Response actions"
-            description={
-              service.mode === 'demo'
-                ? 'Update this local incident record'
-                : 'Update the persisted incident and append a server audit record'
-            }
-          >
-            <div className="response-action-list">
-              <button
-                disabled={incident.status === 'Investigating'}
-                onClick={() => quickAction('Investigating')}
-              >
-                <span className="response-action-icon">
-                  <RotateCw size={14} />
-                </span>
-                <span>
-                  <strong>Mark investigating</strong>
-                  <small>Acknowledge and assign for review</small>
-                </span>
-                <ArrowUpRight size={13} />
-              </button>
-              <button
-                disabled={incident.status === 'Resolved'}
-                onClick={() => quickAction('Resolved')}
-              >
-                <span className="response-action-icon">
-                  <Check size={14} />
-                </span>
-                <span>
-                  <strong>Mark as resolved</strong>
-                  <small>Record resolution in the timeline</small>
-                </span>
-                <ArrowUpRight size={13} />
-              </button>
-              <button
-                disabled={incident.status === 'False Positive'}
-                onClick={() => quickAction('False Positive')}
-              >
-                <span className="response-action-icon">
-                  <CircleHelp size={14} />
-                </span>
-                <span>
-                  <strong>Mark false positive</strong>
-                  <small>Close with a classification note</small>
-                </span>
-                <ArrowUpRight size={13} />
-              </button>
-            </div>
-          </Panel>
+          {canRespond && (
+            <Panel
+              title="Response actions"
+              description={
+                service.mode === 'demo'
+                  ? 'Update this local incident record'
+                  : 'Update the persisted incident and append a server audit record'
+              }
+            >
+              <div className="response-action-list">
+                <button
+                  disabled={incident.status === 'Investigating'}
+                  onClick={() => quickAction('Investigating')}
+                >
+                  <span className="response-action-icon">
+                    <RotateCw size={14} />
+                  </span>
+                  <span>
+                    <strong>Mark investigating</strong>
+                    <small>Acknowledge and assign for review</small>
+                  </span>
+                  <ArrowUpRight size={13} />
+                </button>
+                <button
+                  disabled={incident.status === 'Resolved'}
+                  onClick={() => quickAction('Resolved')}
+                >
+                  <span className="response-action-icon">
+                    <Check size={14} />
+                  </span>
+                  <span>
+                    <strong>Mark as resolved</strong>
+                    <small>Record resolution in the timeline</small>
+                  </span>
+                  <ArrowUpRight size={13} />
+                </button>
+                <button
+                  disabled={incident.status === 'False Positive'}
+                  onClick={() => quickAction('False Positive')}
+                >
+                  <span className="response-action-icon">
+                    <CircleHelp size={14} />
+                  </span>
+                  <span>
+                    <strong>Mark false positive</strong>
+                    <small>Close with a classification note</small>
+                  </span>
+                  <ArrowUpRight size={13} />
+                </button>
+              </div>
+            </Panel>
+          )}
         </div>
       </div>
       {confirm && (

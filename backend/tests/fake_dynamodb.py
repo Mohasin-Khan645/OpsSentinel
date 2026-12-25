@@ -3,7 +3,14 @@
 from copy import deepcopy
 from typing import Any
 
-from repository import KeyCondition
+from repository import (
+    CreateRecord,
+    DynamoRepository,
+    ExistingRecord,
+    KeyCondition,
+    TransactionOperation,
+    UpdateRecord,
+)
 
 
 class ConditionalCheckFailed(Exception):
@@ -12,9 +19,22 @@ class ConditionalCheckFailed(Exception):
         self.response = {"Error": {"Code": "ConditionalCheckFailedException"}}
 
 
+class TransactionCanceled(Exception):
+    def __init__(self, cancellation_reasons: list[str]) -> None:
+        super().__init__("Transaction canceled.")
+        self.response = {
+            "Error": {"Code": "TransactionCanceledException"},
+            "CancellationReasons": [
+                {"Code": reason} for reason in cancellation_reasons
+            ],
+        }
+
+
 class FakeDynamoTable:
     def __init__(self) -> None:
         self.items: dict[tuple[str, str], dict[str, Any]] = {}
+        self.completed_transactions: dict[str, tuple[TransactionOperation, ...]] = {}
+        self.next_transaction_error: Exception | None = None
 
     def get_item(self, *, Key: dict[str, str], **_options: Any) -> dict[str, Any]:
         item = self.items.get((Key["pk"], Key["sk"]))
@@ -75,3 +95,86 @@ class FakeDynamoTable:
                 "sk": last_item["sk"],
             }
         return result
+
+    def transact_write(
+        self,
+        operations: list[TransactionOperation],
+        client_request_token: str | None,
+    ) -> None:
+        transaction = tuple(deepcopy(operations))
+
+        if client_request_token and client_request_token in self.completed_transactions:
+            if self.completed_transactions[client_request_token] != transaction:
+                raise RuntimeError(
+                    "A transaction token cannot be reused with different operations."
+                )
+            return
+
+        if self.next_transaction_error is not None:
+            error = self.next_transaction_error
+            self.next_transaction_error = None
+            raise error
+
+        cancellation_reasons = self._validate_transaction(operations)
+        if cancellation_reasons:
+            raise TransactionCanceled(cancellation_reasons)
+
+        for operation in operations:
+            if isinstance(operation, CreateRecord):
+                item = DynamoRepository._item(
+                    operation.entity_type,
+                    operation.identifier,
+                    operation.record,
+                    version=1,
+                )
+                self.items[(item["pk"], item["sk"])] = deepcopy(item)
+            elif isinstance(operation, UpdateRecord):
+                item = DynamoRepository._item(
+                    operation.entity_type,
+                    operation.identifier,
+                    operation.record,
+                    version=operation.expected_version + 1,
+                )
+                self.items[(item["pk"], item["sk"])] = deepcopy(item)
+
+        if client_request_token:
+            self.completed_transactions[client_request_token] = transaction
+
+    def _validate_transaction(
+        self,
+        operations: list[TransactionOperation],
+    ) -> list[str]:
+        cancellation_reasons: list[str] = []
+        operation_keys: set[tuple[str, str]] = set()
+
+        for operation in operations:
+            key = DynamoRepository._key(operation.entity_type, operation.identifier)
+            key_tuple = (key["pk"], key["sk"])
+            if key_tuple in operation_keys:
+                raise RuntimeError(
+                    "A transaction cannot contain multiple operations for one record."
+                )
+            operation_keys.add(key_tuple)
+
+            existing = self.items.get(key_tuple)
+            if isinstance(operation, ExistingRecord):
+                cancellation_reasons.append(
+                    "None" if existing else "ConditionalCheckFailed"
+                )
+            elif isinstance(operation, CreateRecord):
+                cancellation_reasons.append(
+                    "ConditionalCheckFailed" if existing else "None"
+                )
+            elif isinstance(operation, UpdateRecord):
+                version_matches = (
+                    existing is not None
+                    and existing.get("version") == operation.expected_version
+                )
+                cancellation_reasons.append(
+                    "None" if version_matches else "ConditionalCheckFailed"
+                )
+
+        if any(reason != "None" for reason in cancellation_reasons):
+            return cancellation_reasons
+
+        return []

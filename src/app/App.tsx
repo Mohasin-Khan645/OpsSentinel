@@ -12,15 +12,20 @@ import {
   FileClock,
   HardDrive,
   LayoutDashboard,
+  LogOut,
   Menu,
   Search,
   Settings,
+  UserRound,
   Workflow,
   X,
   type LucideIcon,
 } from 'lucide-react';
 import { useOps } from './OpsProvider';
 import { Button, formatDate } from '../components/ui/Shared';
+import { useAuth } from '../auth/AuthProvider';
+import { clearDemoModeOverride } from '../config/dataMode';
+import { canAccessWorkspacePage } from './navigationAccess';
 
 type Icon = LucideIcon;
 const groups: Array<{ label: string; items: Array<{ label: string; path: string; icon: Icon }> }> =
@@ -45,7 +50,13 @@ const groups: Array<{ label: string; items: Array<{ label: string; path: string;
       ],
     },
     { label: 'GOVERNANCE', items: [{ label: 'Audit Logs', path: '/audit', icon: BookOpenCheck }] },
-    { label: 'SYSTEM', items: [{ label: 'Settings', path: '/settings', icon: Settings }] },
+    {
+      label: 'SYSTEM',
+      items: [
+        { label: 'Profile', path: '/profile', icon: UserRound },
+        { label: 'Settings', path: '/settings', icon: Settings },
+      ],
+    },
   ];
 const titles: Record<string, string> = {
   '/dashboard': 'Command Center',
@@ -55,6 +66,7 @@ const titles: Record<string, string> = {
   '/remediation': 'Remediation Center',
   '/recovery': 'Recovery History',
   '/audit': 'Audit Logs',
+  '/profile': 'Profile',
   '/settings': 'Settings',
 };
 const DashboardPage = lazy(() =>
@@ -84,9 +96,13 @@ const AuditPage = lazy(() =>
 const SettingsPage = lazy(() =>
   import('../features/Workflow').then((module) => ({ default: module.SettingsPage })),
 );
+const ProfilePage = lazy(() =>
+  import('../features/Profile').then((module) => ({ default: module.ProfilePage })),
+);
 
 export function App() {
   const { data, service, runtime, toast } = useOps();
+  const auth = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [commandOpen, setCommandOpen] = useState(false);
@@ -119,9 +135,15 @@ export function App() {
       ? 'Event Records'
       : (titles[location.pathname] ?? 'Command Center');
   const unread = data.notifications.filter((item) => !item.read).length;
+  const visibleGroups = groups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => canAccessWorkspacePage(item.path, auth)),
+    }))
+    .filter((group) => group.items.length > 0);
   const menu = (
     <>
-      {groups.map((group) => (
+      {visibleGroups.map((group) => (
         <div className="nav-group" key={group.label}>
           <div className="nav-label">{group.label}</div>
           {group.items.map(({ label, path, icon: IconComponent }) => (
@@ -185,11 +207,29 @@ export function App() {
             </select>
           </div>
           <div className="user-block">
-            <div className="avatar">OE</div>
+            <div className="avatar">AD</div>
             <div className="user-copy">
-              <strong>{service.mode === 'demo' ? 'Operations Engineer' : 'API operator'}</strong>
-              <span>{service.mode === 'demo' ? 'Administrator' : 'Identity not configured'}</span>
+              <strong>
+                {auth.user?.displayName ??
+                  auth.user?.email ??
+                  `Operator ${auth.user?.subject.slice(0, 8) ?? ''}`}
+              </strong>
+              <span>
+                {auth.user?.roles.length
+                  ? auth.user.roles.join(' · ')
+                  : auth.user?.demoAccountType === 'registered'
+                    ? 'Read-only demo account'
+                    : 'No application role'}
+              </span>
             </div>
+            <button
+              className="collapse-button auth-signout"
+              onClick={() => void auth.logout()}
+              aria-label="Sign out"
+              title="Sign out"
+            >
+              <LogOut size={14} />
+            </button>
             <button
               className="collapse-button"
               onClick={() =>
@@ -244,6 +284,18 @@ export function App() {
               <span />
               {service.mode === 'demo' ? 'DEMO MODE' : 'AWS API'}
             </span>
+            {service.mode === 'demo' && import.meta.env.VITE_DATA_MODE?.trim() === 'aws' && (
+              <button
+                className="demo-mode-return"
+                onClick={() => {
+                  clearDemoModeOverride(window.localStorage);
+                  window.location.assign('/');
+                }}
+                type="button"
+              >
+                Return to AWS
+              </button>
+            )}
             <button
               className={`connection-status connection-${runtime.state}`}
               title={runtime.message ?? runtime.apiBaseUrl ?? 'Local demonstration workspace'}
@@ -289,10 +341,11 @@ export function App() {
             </time>
             <button
               className="avatar top-avatar"
-              title="Operations Engineer · Administrator"
-              onClick={() => navigate('/settings')}
+              aria-label="Open profile and account settings"
+              title={`Open profile for ${auth.user?.displayName ?? auth.user?.email ?? 'account'}`}
+              onClick={() => navigate('/profile')}
             >
-              OE
+              {auth.user?.displayName?.slice(0, 2).toUpperCase() ?? 'AD'}
             </button>
           </div>
         </header>
@@ -329,13 +382,59 @@ export function App() {
               <Routes>
                 <Route path="/" element={<Navigate to="/dashboard" replace />} />
                 <Route path="/dashboard" element={<DashboardPage />} />
-                <Route path="/infrastructure" element={<InfrastructurePage />} />
+                <Route
+                  path="/infrastructure"
+                  element={
+                    canAccessWorkspacePage('/infrastructure', auth) ? (
+                      <InfrastructurePage />
+                    ) : (
+                      <Navigate to="/dashboard" replace />
+                    )
+                  }
+                />
                 <Route path="/incidents" element={<IncidentsPage />} />
                 <Route path="/incidents/:id" element={<IncidentDetailPage />} />
-                <Route path="/events" element={<EventsPage />} />
-                <Route path="/remediation" element={<RemediationPage />} />
-                <Route path="/recovery" element={<RecoveryPage />} />
-                <Route path="/audit" element={<AuditPage />} />
+                <Route
+                  path="/events"
+                  element={
+                    canAccessWorkspacePage('/events', auth) ? (
+                      <EventsPage />
+                    ) : (
+                      <Navigate to="/dashboard" replace />
+                    )
+                  }
+                />
+                <Route
+                  path="/remediation"
+                  element={
+                    canAccessWorkspacePage('/remediation', auth) ? (
+                      <RemediationPage />
+                    ) : (
+                      <Navigate to="/dashboard" replace />
+                    )
+                  }
+                />
+                <Route path="/profile" element={<ProfilePage />} />
+                <Route
+                  path="/recovery"
+                  element={
+                    canAccessWorkspacePage('/recovery', auth) ? (
+                      <RecoveryPage />
+                    ) : (
+                      <Navigate to="/dashboard" replace />
+                    )
+                  }
+                />
+                <Route
+                  path="/audit"
+                  element={
+                    canAccessWorkspacePage('/audit', auth) ? (
+                      <AuditPage />
+                    ) : (
+                      <Navigate to="/dashboard" replace />
+                    )
+                  }
+                />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="*" element={<Navigate to="/dashboard" replace />} />
               </Routes>
@@ -435,17 +534,20 @@ function NotificationPopover({ close }: { close: () => void }) {
 
 function CommandPalette({ onClose }: { onClose: () => void }) {
   const { data, service } = useOps();
+  const auth = useAuth();
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(0);
   const items = useMemo(() => {
     const pages = groups.flatMap((group) =>
-      group.items.map((item) => ({
-        label: item.label,
-        meta: group.label,
-        path: item.path,
-        icon: item.icon,
-      })),
+      group.items
+        .filter((item) => canAccessWorkspacePage(item.path, auth))
+        .map((item) => ({
+          label: item.label,
+          meta: group.label,
+          path: item.path,
+          icon: item.icon,
+        })),
     );
     const incidents = data.incidents.map((item) => ({
       label: item.title,
@@ -482,7 +584,7 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
     return all
       .filter((item) => `${item.label} ${item.meta}`.toLowerCase().includes(lower))
       .slice(0, 10);
-  }, [data.incidents, data.resources, data.events, data.remediations, query]);
+  }, [auth, service.mode, data.incidents, data.resources, data.events, data.remediations, query]);
   const activate = (path: string) => {
     if (path.startsWith('env:')) {
       const environment = path.slice(4);

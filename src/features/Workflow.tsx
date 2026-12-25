@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { useOps } from '../app/OpsProvider';
+import { useAuth } from '../auth/AuthProvider';
 import {
   Button,
   ConfirmDialog,
@@ -27,9 +28,16 @@ import {
   formatRelative,
 } from '../components/ui/Shared';
 import type { Remediation } from '../types/models';
+import {
+  canApproveRemediation,
+  canManageOperationalSettings,
+  canShowCancelAction,
+} from './remediationPermissions';
 
 export function RemediationPage() {
   const { data, service, toast } = useOps();
+  const auth = useAuth();
+  const canApprove = canApproveRemediation(auth.user?.roles ?? []);
   const [params] = useSearchParams();
   const [selectedId, setSelectedId] = useState<string | null>(params.get('request'));
   const [tab, setTab] = useState('All');
@@ -244,6 +252,8 @@ export function RemediationPage() {
       {selected && (
         <RemediationDrawer
           item={selected}
+          canApprove={canApprove}
+          canCancel={canShowCancelAction(auth.user?.roles ?? [], auth.user?.subject, selected)}
           onClose={() => setSelectedId(null)}
           onApprove={() => setConfirm('approve')}
           onReject={() => {
@@ -326,12 +336,16 @@ export function RemediationPage() {
 
 function RemediationDrawer({
   item,
+  canApprove,
+  canCancel,
   onClose,
   onApprove,
   onReject,
   onCancel,
 }: {
   item: Remediation;
+  canApprove: boolean;
+  canCancel: boolean;
   onClose: () => void;
   onApprove: () => void;
   onReject: () => void;
@@ -403,17 +417,21 @@ function RemediationDrawer({
             <p className="drawer-description">{item.rejectionReason}</p>
           </div>
         )}
-        {pending && (
+        {pending && (canApprove || canCancel) && (
           <div className="drawer-actions">
-            <Button variant="primary" onClick={onApprove}>
-              <Check size={14} />
-              Approve
-            </Button>
-            <Button variant="danger" onClick={onReject}>
-              <X size={14} />
-              Reject
-            </Button>
-            <Button onClick={onCancel}>Cancel request</Button>
+            {canApprove && (
+              <>
+                <Button variant="primary" onClick={onApprove}>
+                  <Check size={14} />
+                  Approve
+                </Button>
+                <Button variant="danger" onClick={onReject}>
+                  <X size={14} />
+                  Reject
+                </Button>
+              </>
+            )}
+            {canCancel && <Button onClick={onCancel}>Cancel request</Button>}
           </div>
         )}
         {!pending && (
@@ -838,14 +856,16 @@ function ToggleRow({
   description,
   checked,
   onChange,
+  disabled = false,
 }: {
   label: string;
   description: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
+  disabled?: boolean;
 }) {
   return (
-    <label className="setting-toggle-row">
+    <label className={`setting-toggle-row${disabled ? ' setting-toggle-disabled' : ''}`}>
       <span>
         <strong>{label}</strong>
         <small>{description}</small>
@@ -853,6 +873,7 @@ function ToggleRow({
       <input
         type="checkbox"
         checked={checked}
+        disabled={disabled}
         onChange={(event) => onChange(event.target.checked)}
       />
       <i className="toggle-ui" />
@@ -862,6 +883,8 @@ function ToggleRow({
 
 export function SettingsPage() {
   const { data, service, toast } = useOps();
+  const auth = useAuth();
+  const canManageOperations = canManageOperationalSettings(auth.user?.roles ?? []);
   const [name, setName] = useState(data.settings.applicationName);
   const [confirmReset, setConfirmReset] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -899,7 +922,7 @@ export function SettingsPage() {
             : 'Manage this browser session’s interface preferences and API view context.'
         }
         actions={
-          service.mode === 'demo' ? (
+          service.mode === 'demo' && canManageOperations ? (
             <Button variant="danger" size="sm" onClick={() => setConfirmReset(true)}>
               <RotateCw size={14} />
               Reset demo data
@@ -915,7 +938,7 @@ export function SettingsPage() {
           </strong>
           <span>
             {service.mode === 'demo'
-              ? 'Settings are saved in this browser. No authentication or cloud account is configured.'
+              ? 'Settings and demo accounts are stored in this browser and are not cloud identities.'
               : 'Preferences affect this browser session only. Authentication and account settings are not configured.'}
           </span>
         </span>
@@ -1031,7 +1054,14 @@ export function SettingsPage() {
               />
             </div>
           </Panel>
-          <Panel title="Operations" description="Default incident and remediation behavior">
+          <Panel
+            title="Operations"
+            description={
+              canManageOperations
+                ? 'Default incident and remediation behavior'
+                : 'Operational security controls can only be changed by an Admin account.'
+            }
+          >
             <div className="settings-grid">
               <label className="form-field">
                 <span>Default incident priority</span>
@@ -1058,6 +1088,7 @@ export function SettingsPage() {
                   }
                   checked={setting.approvalRequired}
                   onChange={(checked) => void update({ approvalRequired: checked })}
+                  disabled={!canManageOperations}
                 />
               </div>
               <div className="setting-toggle-single">
@@ -1066,6 +1097,7 @@ export function SettingsPage() {
                   description="Communicate that recovery requires a separate health check."
                   checked={setting.verifyRecovery}
                   onChange={(checked) => void update({ verifyRecovery: checked })}
+                  disabled={!canManageOperations}
                 />
               </div>
             </div>
@@ -1123,7 +1155,7 @@ export function SettingsPage() {
               )}
               <div>
                 <span>Signed-in identity</span>
-                <strong>Not configured</strong>
+                <strong>{auth.user?.displayName ?? auth.user?.email ?? 'Not available'}</strong>
               </div>
               <div>
                 <span>Storage</span>
@@ -1141,7 +1173,7 @@ export function SettingsPage() {
               </span>
             </div>
           </Panel>
-          {service.mode === 'demo' && (
+          {service.mode === 'demo' && canManageOperations && (
             <Panel
               title="Demo data controls"
               description="Restore the original deterministic sample workspace"
