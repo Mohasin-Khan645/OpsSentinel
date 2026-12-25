@@ -10,10 +10,7 @@ const infrastructureTemplate = readFileSync(
   new URL('../../template.yaml', import.meta.url),
   'utf8',
 );
-const deploymentInstructions = readFileSync(
-  new URL('../../docs/DEPLOYMENT.md', import.meta.url),
-  'utf8',
-);
+const projectReadme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
 
 test('Cloudflare Worker serves the Vite single-page application from dist', () => {
   assert.equal(wranglerConfiguration.name, 'opssentinel');
@@ -60,13 +57,13 @@ test('HTTP API CORS allows both exact application origins and required request h
     infrastructureTemplate,
     /CorsConfiguration:\s+AllowOrigins:\s+- !Ref AllowedOrigin\s+- !Ref LocalDevelopmentOrigin/,
   );
-  assert.match(
-    deploymentInstructions,
-    /ParameterKey=AllowedOrigin,ParameterValue=https:\/\/opssentinel\.mohasinkhan9825\.workers\.dev/,
+  assert.ok(
+    projectReadme.includes(
+      '`AllowedOrigin` must match `https://opssentinel.mohasinkhan9825.workers.dev` exactly.',
+    ),
   );
-  assert.match(
-    deploymentInstructions,
-    /ParameterKey=LocalDevelopmentOrigin,ParameterValue=http:\/\/localhost:5173/,
+  assert.ok(
+    projectReadme.includes('`LocalDevelopmentOrigin` defaults to `http://localhost:5173`.'),
   );
   assert.match(infrastructureTemplate, /Default: http:\/\/localhost:5173/);
   assert.match(infrastructureTemplate, /AllowMethods:\s+- GET\s+- POST\s+- PATCH\s+- OPTIONS/);

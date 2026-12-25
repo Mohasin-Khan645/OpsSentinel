@@ -11,8 +11,8 @@
     "test:demo": "node --test src/services/createOpsService.test.mjs",
     "test:frontend": "node --test src/auth/auth.test.mjs src/config/hostingSecurity.test.mjs src/features/remediationPermissions.test.mjs src/features/incidentSubmission.test.mjs src/services/awsApiService.test.mjs src/services/createOpsService.test.mjs",
     "preview": "vite preview",
-    "format": "prettier --write src .prettierrc.json package.json vite.config.ts tailwind.config.js postcss.config.js tsconfig.json tsconfig.app.json index.html README.md docs/*.md template.yaml wrangler.json",
-    "format:check": "prettier --check src .prettierrc.json package.json vite.config.ts tailwind.config.js postcss.config.js tsconfig.json tsconfig.app.json index.html README.md docs/*.md template.yaml wrangler.json"
+    "format": "prettier --write src .prettierrc.json package.json vite.config.ts tailwind.config.js postcss.config.js tsconfig.json tsconfig.app.json index.html README.md template.yaml wrangler.json",
+    "format:check": "prettier --check src .prettierrc.json package.json vite.config.ts tailwind.config.js postcss.config.js tsconfig.json tsconfig.app.json index.html README.md template.yaml wrangler.json"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^6.3.1",
